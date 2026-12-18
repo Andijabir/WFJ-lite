@@ -17,12 +17,32 @@ const ALLOWED_BUNDLE_FILES: Array<{ path: string; language: string; description:
   {
     path: 'Cargo.toml',
     language: 'toml',
-    description: 'Minimal Rust dependency manifest (~8 MB RSS release binary)',
+    description: 'Zero-dependency Rust package manifest (compiles completely offline from crates.io)',
+  },
+  {
+    path: 'build.rs',
+    language: 'rust',
+    description: 'Cargo build script linking system libsqlite3',
   },
   {
     path: 'src/main.rs',
     language: 'rust',
-    description: 'Standalone Rust HTTP server, SQLite store, scrypt auth, TOTP, and MCP endpoint',
+    description: 'Zero-crate Rust HTTP/1.1 server, auth routes, and MCP JSON-RPC endpoint',
+  },
+  {
+    path: 'src/crypto.rs',
+    language: 'rust',
+    description: 'Pure-Rust CSPRNG, SHA-256, HMAC-SHA256, PBKDF2, Base64url, Base32, and RFC 6238 TOTP',
+  },
+  {
+    path: 'src/json.rs',
+    language: 'rust',
+    description: 'Pure-Rust RFC 8259 JSON parser and serializer',
+  },
+  {
+    path: 'src/sqlite.rs',
+    language: 'rust',
+    description: 'Parameterized SQLite3 FFI wrapper bound to system libsqlite3',
   },
   {
     path: 'static/admin123.html',

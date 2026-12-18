@@ -11,6 +11,14 @@ async function api(path, options = {}) {
   return data;
 }
 
+function esc(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function renderClaim(root) {
   root.innerHTML = `
     <section class="panel">
@@ -104,7 +112,7 @@ async function renderDashboard(root) {
     <section class="panel panel-wide">
       ${activeTab === 'api' ? `
         <h2>API Keys</h2>
-        ${lastCreatedKey ? `<pre id="new-key">${lastCreatedKey}</pre>` : ''}
+        ${lastCreatedKey ? `<pre id="new-key">${esc(lastCreatedKey)}</pre>` : ''}
         <form id="key-form">
           <label for="key-name">Key Name</label>
           <input id="key-name" required placeholder="Cursor Agent" />
@@ -120,17 +128,17 @@ async function renderDashboard(root) {
           <tbody>
             ${keys.map(k => `
               <tr>
-                <td>${k.name}</td>
-                <td><code>${k.prefix}...</code></td>
-                <td>${k.scopes.join(', ')}</td>
-                <td>${k.revokedAt ? 'Revoked' : `<button data-revoke="${k.id}" class="btn-secondary">Revoke</button>`}</td>
+                <td>${esc(k.name)}</td>
+                <td><code>${esc(k.prefix)}...</code></td>
+                <td>${esc(k.scopes.join(', '))}</td>
+                <td>${k.revokedAt ? 'Revoked' : `<button data-revoke="${esc(k.id)}" class="btn-secondary">Revoke</button>`}</td>
               </tr>`).join('')}
           </tbody>
         </table>
       ` : `
         <h2>MCP Configuration</h2>
         <p class="muted">Paste this config into your AI agent along with your API key.</p>
-        <pre>${mcpJson}</pre>
+        <pre>${esc(mcpJson)}</pre>
         <button id="copy-mcp" class="btn-primary">Copy MCP Config</button>
       `}
     </section>`;

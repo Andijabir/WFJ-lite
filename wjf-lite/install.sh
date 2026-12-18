@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# WJF-lite One-Line Installer for Ubuntu Linux & cPanel
+# WJF-lite One-Line Installer for Ubuntu Linux & cPanel (Zero external crates)
 # Repo: https://github.com/Andijabir/WFJ-lite
 
 INSTALL_DIR="${WJF_HOME:-$HOME/wjf-lite}"
@@ -32,101 +32,62 @@ curl_dl() {
   fi
 }
 
-install_system_deps() {
-  local need_pkg=0
-  command -v curl >/dev/null 2>&1 || need_pkg=1
-  command -v cc >/dev/null 2>&1 || need_pkg=1
-  if [ "$need_pkg" -eq 0 ]; then
-    return 0
-  fi
-
-  echo "==> Installing system build dependencies (curl, gcc/build-essential)..."
-  if command -v apt-get >/dev/null 2>&1; then
-    $SUDO_CMD apt-get update -y
-    $SUDO_CMD apt-get install -y build-essential curl pkg-config ca-certificates
-  elif command -v dnf >/dev/null 2>&1; then
-    $SUDO_CMD dnf install -y gcc make curl pkgconf-pkg-config ca-certificates
-  elif command -v yum >/dev/null 2>&1; then
-    $SUDO_CMD yum install -y gcc make curl pkgconfig ca-certificates
-  else
-    echo "ERROR: Please install curl and a C compiler (gcc/build-essential) and re-run." >&2
-    exit 1
-  fi
-}
-
 has_working_cargo() {
   command -v cargo >/dev/null 2>&1 && cargo --version >/dev/null 2>&1 && rustc --version >/dev/null 2>&1
 }
 
-install_rust_toolchain() {
+install_dependencies() {
   export PATH="$HOME/.cargo/bin:$PATH"
-  if has_working_cargo; then
+  local need_pkg=0
+  command -v curl >/dev/null 2>&1 || need_pkg=1
+  command -v cc >/dev/null 2>&1 || need_pkg=1
+  [ -f /usr/include/sqlite3.h ] || [ -f /usr/local/include/sqlite3.h ] || need_pkg=1
+  has_working_cargo || need_pkg=1
+
+  if [ "$need_pkg" -eq 0 ]; then
     return 0
   fi
 
-  echo "==> Installing Rust toolchain..."
-
-  # 1. Try official rustup over IPv4 with fast timeout
-  if curl -4 --proto '=https' --tlsv1.2 --connect-timeout 12 --max-time 90 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal >/dev/null 2>&1; then
-    export PATH="$HOME/.cargo/bin:$PATH"
-    [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
-    if has_working_cargo; then
-      return 0
-    fi
-  fi
-
-  # 2. Try rustup via rsproxy mirror if official rust-lang CDN is unreachable
-  if RUSTUP_DIST_SERVER="https://rsproxy.cn" RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup" \
-      curl -4 --proto '=https' --tlsv1.2 --connect-timeout 12 --max-time 120 -sSf https://rsproxy.cn/rustup-init.sh \
-      | RUSTUP_DIST_SERVER="https://rsproxy.cn" RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup" sh -s -- -y --profile minimal; then
-    export PATH="$HOME/.cargo/bin:$PATH"
-    [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
-    if has_working_cargo; then
-      return 0
-    fi
-  fi
-
-  # 3. Direct OS package fallback (no static.rust-lang.org required)
+  echo "==> Installing system dependencies (build tools, SQLite3 dev headers, Rust)..."
   if command -v apt-get >/dev/null 2>&1; then
-    echo "==> Installing Rust directly from Ubuntu APT repositories (cargo + rustc)..."
-    # Remove APT rustup shim if present since it conflicts with cargo/rustc and hits static.rust-lang.org
+    # Purge Ubuntu's rustup shim if present (it breaks offline/blocked environments by querying static.rust-lang.org)
     $SUDO_CMD apt-get purge -y rustup >/dev/null 2>&1 || true
     $SUDO_CMD apt-get update -y
-    $SUDO_CMD apt-get install -y cargo rustc
+    $SUDO_CMD apt-get install -y build-essential curl pkg-config ca-certificates libsqlite3-dev cargo rustc
   elif command -v dnf >/dev/null 2>&1; then
-    $SUDO_CMD dnf install -y rust cargo
+    $SUDO_CMD dnf install -y gcc make curl pkgconf-pkg-config ca-certificates sqlite-devel cargo rust || true
   elif command -v yum >/dev/null 2>&1; then
-    $SUDO_CMD yum install -y rust cargo
+    $SUDO_CMD yum install -y gcc make curl pkgconfig ca-certificates sqlite-devel cargo rust || true
+  else
+    echo "ERROR: Unsupported package manager. Install gcc, curl, libsqlite3-dev, cargo, and rustc." >&2
+    exit 1
   fi
 
   export PATH="$HOME/.cargo/bin:$PATH"
+  if ! has_working_cargo; then
+    echo "==> OS package repo lacked cargo/rustc; falling back to rustup..."
+    curl -4 --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal
+    export PATH="$HOME/.cargo/bin:$PATH"
+    [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
+  fi
+
   if ! has_working_cargo; then
     echo "ERROR: Could not install a working Rust compiler (cargo + rustc)." >&2
     exit 1
   fi
 }
 
-configure_cargo_network() {
-  mkdir -p "$HOME/.cargo"
-  if ! curl -4 -fsS --connect-timeout 10 --max-time 15 "https://index.crates.io/config.json" >/dev/null 2>&1; then
-    echo "==> Official crates.io unreachable; configuring rsproxy sparse mirror for Cargo..."
-    cat > "$HOME/.cargo/config.toml" <<'EOF'
-[source.crates-io]
-replace-with = "rsproxy-sparse"
-
-[source.rsproxy-sparse]
-registry = "sparse+https://rsproxy.cn/index/"
-
-[net]
-retry = 3
-EOF
+cleanup_stale_cargo_mirror() {
+  # Remove any rsproxy mirror config left over from earlier runs so offline builds stay clean
+  if [ -f "$HOME/.cargo/config.toml" ] && grep -q "rsproxy-sparse" "$HOME/.cargo/config.toml" 2>/dev/null; then
+    rm -f "$HOME/.cargo/config.toml"
   fi
+  rm -f "$INSTALL_DIR/Cargo.lock"
 }
 
-install_system_deps
-install_rust_toolchain
-configure_cargo_network
+install_dependencies
+cleanup_stale_cargo_mirror
 
 fetch_file() {
   local rel_path="$1"
@@ -145,15 +106,19 @@ fetch_file() {
   exit 1
 }
 
-echo "==> Fetching WJF-lite Rust + Vanilla JS/HTML/CSS sources..."
+echo "==> Fetching WJF-lite zero-crate Rust + Vanilla JS/HTML/CSS sources..."
 fetch_file "Cargo.toml" "$INSTALL_DIR/Cargo.toml"
+fetch_file "build.rs" "$INSTALL_DIR/build.rs"
 fetch_file "src/main.rs" "$INSTALL_DIR/src/main.rs"
+fetch_file "src/crypto.rs" "$INSTALL_DIR/src/crypto.rs"
+fetch_file "src/json.rs" "$INSTALL_DIR/src/json.rs"
+fetch_file "src/sqlite.rs" "$INSTALL_DIR/src/sqlite.rs"
 fetch_file "static/admin123.html" "$INSTALL_DIR/static/admin123.html"
 fetch_file "static/admin123.css" "$INSTALL_DIR/static/admin123.css"
 fetch_file "static/admin123.js" "$INSTALL_DIR/static/admin123.js"
 
-echo "==> Compiling release binary (this takes ~1-2 minutes on first run)..."
-(cd "$INSTALL_DIR" && CARGO_HTTP_TIMEOUT=60 CARGO_NET_RETRY=3 cargo build --release)
+echo "==> Compiling offline release binary (zero crates.io dependencies)..."
+(cd "$INSTALL_DIR" && cargo build --release --offline)
 
 BIN_PATH="$INSTALL_DIR/target/release/wjf-lite"
 
