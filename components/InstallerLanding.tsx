@@ -28,7 +28,7 @@ export default function InstallerLanding({
   const [selectedFile, setSelectedFile] = useState(bundleFiles[0]?.path ?? 'install.sh');
 
   const githubInstallCmd =
-    'curl -fsSL https://raw.githubusercontent.com/Andijabir/WFJ-lite/main/install.sh | bash';
+    'curl -fsSL https://raw.githubusercontent.com/Andijabir/WFJ-lite/main/wjf-lite/install.sh | bash';
   const previewInstallCmd = `curl -fsSL ${origin}/api/install.sh | bash`;
   const installCommand = sourceMode === 'github' ? githubInstallCmd : previewInstallCmd;
   const activeBundle =
