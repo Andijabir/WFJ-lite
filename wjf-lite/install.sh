@@ -15,6 +15,23 @@ BUNDLE_URL="${WJF_BUNDLE_URL:-}"
 echo "==> Installing WJF-lite into $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR/src" "$INSTALL_DIR/static" "$INSTALL_DIR/data" "$PUBLIC_HTML"
 
+SUDO_CMD=""
+if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+  SUDO_CMD="sudo"
+fi
+
+curl_dl() {
+  local url="$1"
+  local out="${2:-}"
+  if [ -n "$out" ]; then
+    curl -4 -fsSL --connect-timeout 15 --max-time 120 "$url" -o "$out" || \
+      curl -fsSL --connect-timeout 15 --max-time 120 "$url" -o "$out"
+  else
+    curl -4 -fsSL --connect-timeout 15 --max-time 120 "$url" || \
+      curl -fsSL --connect-timeout 15 --max-time 120 "$url"
+  fi
+}
+
 install_system_deps() {
   local need_pkg=0
   command -v curl >/dev/null 2>&1 || need_pkg=1
@@ -24,49 +41,99 @@ install_system_deps() {
   fi
 
   echo "==> Installing system build dependencies (curl, gcc/build-essential)..."
-  local sudo_cmd=""
-  if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-    sudo_cmd="sudo"
-  fi
-
   if command -v apt-get >/dev/null 2>&1; then
-    $sudo_cmd apt-get update -y
-    $sudo_cmd apt-get install -y build-essential curl pkg-config ca-certificates
+    $SUDO_CMD apt-get update -y
+    $SUDO_CMD apt-get install -y build-essential curl pkg-config ca-certificates
   elif command -v dnf >/dev/null 2>&1; then
-    $sudo_cmd dnf install -y gcc make curl pkgconf-pkg-config ca-certificates
+    $SUDO_CMD dnf install -y gcc make curl pkgconf-pkg-config ca-certificates
   elif command -v yum >/dev/null 2>&1; then
-    $sudo_cmd yum install -y gcc make curl pkgconfig ca-certificates
+    $SUDO_CMD yum install -y gcc make curl pkgconfig ca-certificates
   else
     echo "ERROR: Please install curl and a C compiler (gcc/build-essential) and re-run." >&2
     exit 1
   fi
 }
 
-install_system_deps
-
-export PATH="$HOME/.cargo/bin:$PATH"
-if ! command -v cargo >/dev/null 2>&1; then
-  echo "==> Rust toolchain not found; installing rustup (minimal profile)..."
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+install_rust_toolchain() {
   export PATH="$HOME/.cargo/bin:$PATH"
-  if [ -f "$HOME/.cargo/env" ]; then
-    # shellcheck source=/dev/null
-    source "$HOME/.cargo/env"
+  if command -v cargo >/dev/null 2>&1; then
+    return 0
   fi
-fi
+
+  echo "==> Installing Rust toolchain (trying IPv4 rustup, direct binary, then OS packages)..."
+
+  # 1. Try sh.rustup.rs over IPv4 with fast timeout
+  if curl -4 --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 90 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+    [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
+    if command -v cargo >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+
+  # 2. Fallback: download rustup-init directly from static.rust-lang.org
+  local arch rust_target rustup_tmp
+  arch="$(uname -m)"
+  case "$arch" in
+    x86_64|amd64) rust_target="x86_64-unknown-linux-gnu" ;;
+    aarch64|arm64) rust_target="aarch64-unknown-linux-gnu" ;;
+    *) rust_target="" ;;
+  esac
+
+  if [ -n "$rust_target" ]; then
+    rustup_tmp="$(mktemp)"
+    if curl -4 --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 -sSf \
+        "https://static.rust-lang.org/rustup/dist/${rust_target}/rustup-init" -o "$rustup_tmp"; then
+      chmod +x "$rustup_tmp"
+      if "$rustup_tmp" -y --profile minimal; then
+        rm -f "$rustup_tmp"
+        export PATH="$HOME/.cargo/bin:$PATH"
+        [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
+        if command -v cargo >/dev/null 2>&1; then
+          return 0
+        fi
+      fi
+    fi
+    rm -f "$rustup_tmp"
+  fi
+
+  # 3. Fallback: OS package manager (Ubuntu/Debian rustup or cargo+rustc)
+  if command -v apt-get >/dev/null 2>&1; then
+    echo "==> Falling back to Ubuntu APT Rust packages..."
+    $SUDO_CMD apt-get update -y
+    if $SUDO_CMD apt-get install -y rustup 2>/dev/null; then
+      rustup default stable
+    else
+      $SUDO_CMD apt-get install -y cargo rustc
+    fi
+  elif command -v dnf >/dev/null 2>&1; then
+    $SUDO_CMD dnf install -y rust cargo
+  elif command -v yum >/dev/null 2>&1; then
+    $SUDO_CMD yum install -y rust cargo
+  fi
+
+  export PATH="$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "ERROR: Could not install Rust/Cargo automatically. Please install rustc & cargo and re-run." >&2
+    exit 1
+  fi
+}
+
+install_system_deps
+install_rust_toolchain
 
 fetch_file() {
   local rel_path="$1"
   local dest="$2"
   if [ -n "$BUNDLE_URL" ]; then
-    curl -fsSL "${BUNDLE_URL}?file=${rel_path}" -o "$dest"
+    curl_dl "${BUNDLE_URL}?file=${rel_path}" "$dest"
     return 0
   fi
-  # Support both repo-root layout and wjf-lite/ subdirectory layout on GitHub
-  if curl -fsSL "${RAW_BASE}/${rel_path}" -o "$dest" 2>/dev/null; then
+  if curl_dl "${RAW_BASE}/${rel_path}" "$dest" 2>/dev/null; then
     return 0
   fi
-  if curl -fsSL "${RAW_BASE}/wjf-lite/${rel_path}" -o "$dest" 2>/dev/null; then
+  if curl_dl "${RAW_BASE}/wjf-lite/${rel_path}" "$dest" 2>/dev/null; then
     return 0
   fi
   echo "ERROR: Could not download ${rel_path} from ${RAW_BASE}." >&2
@@ -81,7 +148,7 @@ fetch_file "static/admin123.css" "$INSTALL_DIR/static/admin123.css"
 fetch_file "static/admin123.js" "$INSTALL_DIR/static/admin123.js"
 
 echo "==> Compiling release binary (this takes ~1-2 minutes on first run)..."
-(cd "$INSTALL_DIR" && cargo build --release)
+(cd "$INSTALL_DIR" && CARGO_HTTP_TIMEOUT=60 CARGO_NET_RETRY=3 cargo build --release)
 
 BIN_PATH="$INSTALL_DIR/target/release/wjf-lite"
 
@@ -126,7 +193,7 @@ if ! curl -sf "http://127.0.0.1:${PORT}/api/admin/status" >/dev/null 2>&1; then
   exit 1
 fi
 
-PUBLIC_IP="$(curl -fsS --max-time 3 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "127.0.0.1")"
+PUBLIC_IP="$(curl -4 -fsS --max-time 3 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "127.0.0.1")"
 
 echo ""
 echo "============================================================"
