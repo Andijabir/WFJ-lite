@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
       : req.nextUrl.origin;
 
   const rendered = script.content.replace(
-    'BUNDLE_URL="${WJF_BUNDLE_URL:-http://localhost:3000/api/bundle}"',
+    'BUNDLE_URL="${WJF_BUNDLE_URL:-}"',
     `BUNDLE_URL="\${WJF_BUNDLE_URL:-${origin}/api/bundle}"`
   );
 

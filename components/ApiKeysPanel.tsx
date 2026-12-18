@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Check, Copy, KeyRound, Plus, Trash2 } from 'lucide-react';
 import type { ApiKeyRecord, ApiScope } from '@/lib/db';
+import { copyTextToClipboard } from '@/lib/clipboard';
 
 interface ApiKeysPanelProps {
   sessionToken: string;
@@ -117,12 +118,10 @@ export default function ApiKeysPanel({
 
   const handleCopyKey = async () => {
     if (!latestRawKey) return;
-    try {
-      await navigator.clipboard.writeText(latestRawKey);
+    const ok = await copyTextToClipboard(latestRawKey);
+    if (ok) {
       setCopiedKey(true);
       setTimeout(() => setCopiedKey(false), 1800);
-    } catch {
-      // Clipboard fallback ignored
     }
   };
 

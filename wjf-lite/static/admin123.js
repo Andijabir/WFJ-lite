@@ -160,7 +160,35 @@ async function renderDashboard(root) {
       };
     });
   } else {
-    document.getElementById('copy-mcp').onclick = () => navigator.clipboard.writeText(mcpJson);
+    document.getElementById('copy-mcp').onclick = async () => {
+      const btn = document.getElementById('copy-mcp');
+      let ok = false;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(mcpJson);
+          ok = true;
+        } catch (_) {
+          ok = false;
+        }
+      }
+      if (!ok) {
+        const ta = document.createElement('textarea');
+        ta.value = mcpJson;
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+          ok = document.execCommand('copy');
+        } catch (_) {
+          ok = false;
+        }
+        document.body.removeChild(ta);
+      }
+      btn.textContent = ok ? 'Copied!' : 'Select & Ctrl+C';
+      setTimeout(() => { btn.textContent = 'Copy MCP Config'; }, 1800);
+    };
   }
 }
 

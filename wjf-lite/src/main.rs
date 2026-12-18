@@ -4,7 +4,7 @@ use hmac::{Hmac, Mac};
 use rand::RngCore;
 use rusqlite::{params, Connection};
 use scrypt::{
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Scrypt,
 };
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -276,6 +277,18 @@ fn main() {
         let method = req.method().clone();
 
         let resp = match (method, path.as_str()) {
+            (Method::Get, "/") => {
+                let index_path = state.public_html_dir.join("index.html");
+                if let Ok(html) = fs::read_to_string(&index_path) {
+                    text_resp(200, "text/html; charset=utf-8", &html)
+                } else {
+                    text_resp(
+                        200,
+                        "text/html; charset=utf-8",
+                        "<!doctype html><html><body><h1>WJF-lite</h1><p><a href=\"/admin123\">Open /admin123</a></p></body></html>",
+                    )
+                }
+            }
             (Method::Get, "/admin123") | (Method::Get, "/admin123/") => {
                 text_resp(200, "text/html; charset=utf-8", ADMIN_HTML)
             }
@@ -360,7 +373,7 @@ fn handle_claim(req: &mut Request, state: &AppState) -> Response<std::io::Cursor
         return json_resp(400, serde_json::json!({ "error": "Passwords must match (min 6 chars)" }));
     }
 
-    let salt = SaltString::generate(&mut rand::thread_rng());
+    let salt = SaltString::generate(&mut OsRng);
     let hash = Scrypt
         .hash_password(body.password.as_bytes(), &salt)
         .expect("scrypt hash")
@@ -571,6 +584,9 @@ fn handle_mcp(req: &mut Request, state: &AppState) -> Response<std::io::Cursor<V
     let Ok(rpc) = read_json::<JsonRpcReq>(req) else {
         return json_resp(400, serde_json::json!({ "error": "Invalid JSON-RPC payload" }));
     };
+    if rpc.jsonrpc != "2.0" {
+        return json_resp(400, serde_json::json!({ "error": "Invalid JSON-RPC version" }));
+    }
     let id = rpc.id.unwrap_or(serde_json::Value::Null);
 
     match rpc.method.as_str() {

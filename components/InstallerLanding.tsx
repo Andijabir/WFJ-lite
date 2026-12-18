@@ -2,8 +2,9 @@
 
 import { useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Check, Copy, Terminal, ShieldCheck, Cpu } from 'lucide-react';
+import { ArrowRight, Check, Copy, Download, Terminal, ShieldCheck, Cpu } from 'lucide-react';
 import type { BundleFile } from '@/lib/rust-bundle';
+import { copyTextToClipboard } from '@/lib/clipboard';
 
 interface InstallerLandingProps {
   bundleFiles: BundleFile[];
@@ -21,33 +22,46 @@ export default function InstallerLanding({
     () => window.location.origin,
     () => initialOrigin
   );
+  const [sourceMode, setSourceMode] = useState<'github' | 'preview'>('github');
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [copiedFile, setCopiedFile] = useState(false);
   const [selectedFile, setSelectedFile] = useState(bundleFiles[0]?.path ?? 'install.sh');
 
-  const installCommand = `curl -fsSL ${origin}/api/install.sh | bash`;
+  const githubInstallCmd =
+    'curl -fsSL https://raw.githubusercontent.com/Andijabir/WFJ-lite/main/install.sh | bash';
+  const previewInstallCmd = `curl -fsSL ${origin}/api/install.sh | bash`;
+  const installCommand = sourceMode === 'github' ? githubInstallCmd : previewInstallCmd;
   const activeBundle =
     bundleFiles.find((f) => f.path === selectedFile) ?? bundleFiles[0];
 
   const handleCopyCommand = async () => {
-    try {
-      await navigator.clipboard.writeText(installCommand);
+    const ok = await copyTextToClipboard(installCommand);
+    if (ok) {
       setCopiedCmd(true);
       setTimeout(() => setCopiedCmd(false), 1800);
-    } catch {
-      // Clipboard fallback ignored when unavailable in headless contexts
     }
   };
 
   const handleCopyFile = async () => {
     if (!activeBundle) return;
-    try {
-      await navigator.clipboard.writeText(activeBundle.content);
+    const ok = await copyTextToClipboard(activeBundle.content);
+    if (ok) {
       setCopiedFile(true);
       setTimeout(() => setCopiedFile(false), 1800);
-    } catch {
-      // Clipboard fallback ignored
     }
+  };
+
+  const handleDownloadFile = () => {
+    if (!activeBundle) return;
+    const blob = new Blob([activeBundle.content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = activeBundle.path.split('/').pop() || 'file.txt';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -129,18 +143,57 @@ export default function InstallerLanding({
           <div className="rounded-lg border border-slate-200 bg-white p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                <Terminal className="h-4 w-4 text-slate-700" aria-hidden="true" />
+                <Terminal className="h-4 w-4 shrink-0 text-slate-700" aria-hidden="true" />
                 <span>One-Line Terminal Installer</span>
               </div>
-              <span className="text-xs text-slate-500">
-                Compiles release binary · Sets up public_html proxy · Prints /admin123 URL
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href="https://github.com/Andijabir/WFJ-lite"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900 whitespace-nowrap"
+                >
+                  github.com/Andijabir/WFJ-lite
+                </a>
+                <div
+                  role="tablist"
+                  aria-label="Installer source"
+                  className="inline-flex items-center gap-1 rounded-md bg-slate-100 p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'github'}
+                    onClick={() => setSourceMode('github')}
+                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      sourceMode === 'github'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    GitHub
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'preview'}
+                    onClick={() => setSourceMode('preview')}
+                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      sourceMode === 'preview'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    This Server
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <pre
                 aria-label="One-line installer command"
-                className="flex-1 overflow-x-auto rounded-md bg-slate-900 px-4 py-3 text-sm text-slate-100"
+                className="flex-1 overflow-x-auto rounded-md bg-slate-900 px-4 py-3 text-sm text-slate-100 select-all"
               >
                 <code>{installCommand}</code>
               </pre>
@@ -162,6 +215,11 @@ export default function InstallerLanding({
                 )}
               </button>
             </div>
+
+            <p className="text-xs text-slate-500">
+              Ubuntu &amp; cPanel compatible · Auto-installs build-essential &amp; Rust · Click
+              the command above to select all if copying manually
+            </p>
           </div>
 
           <div className="grid grid-cols-1 gap-6 border-t border-slate-200 pt-8 md:grid-cols-4">
@@ -305,27 +363,38 @@ export default function InstallerLanding({
                 Inspect Rust &amp; Vanilla JS source bundle
               </h2>
               <p className="text-sm text-slate-600">
-                Exact files downloaded by <code className="text-xs">install.sh</code> from{' '}
-                <code className="text-xs">/api/bundle</code>.
+                Upload these files to{' '}
+                <code className="text-xs">github.com/Andijabir/WFJ-lite</code> (or serve via{' '}
+                <code className="text-xs">/api/bundle</code>).
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleCopyFile}
-              className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
-            >
-              {copiedFile ? (
-                <>
-                  <Check className="h-4 w-4" aria-hidden="true" />
-                  Copied File
-                </>
-              ) : (
-                <>
-                  <Copy className="h-4 w-4" aria-hidden="true" />
-                  Copy Current File
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadFile}
+                className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download File
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyFile}
+                className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                {copiedFile ? (
+                  <>
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    Copied File
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4" aria-hidden="true" />
+                    Copy Current File
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">

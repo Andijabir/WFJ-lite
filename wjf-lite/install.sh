@@ -1,43 +1,105 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# WJF-lite One-Line Installer
-# Installs the lightweight Rust + Vanilla JS/HTML/CSS backend on cPanel or Linux VPS.
+# WJF-lite One-Line Installer for Ubuntu Linux & cPanel
+# Repo: https://github.com/Andijabir/WFJ-lite
 
 INSTALL_DIR="${WJF_HOME:-$HOME/wjf-lite}"
 PORT="${WJF_PORT:-8080}"
 PUBLIC_HTML="${WJF_PUBLIC_HTML:-$HOME/public_html}"
-BUNDLE_URL="${WJF_BUNDLE_URL:-http://localhost:3000/api/bundle}"
+GITHUB_REPO="${WJF_GITHUB_REPO:-Andijabir/WFJ-lite}"
+GITHUB_BRANCH="${WJF_GITHUB_BRANCH:-main}"
+RAW_BASE="https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}"
+BUNDLE_URL="${WJF_BUNDLE_URL:-}"
 
 echo "==> Installing WJF-lite into $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR/src" "$INSTALL_DIR/static" "$INSTALL_DIR/data" "$PUBLIC_HTML"
 
+install_system_deps() {
+  local need_pkg=0
+  command -v curl >/dev/null 2>&1 || need_pkg=1
+  command -v cc >/dev/null 2>&1 || need_pkg=1
+  if [ "$need_pkg" -eq 0 ]; then
+    return 0
+  fi
+
+  echo "==> Installing system build dependencies (curl, gcc/build-essential)..."
+  local sudo_cmd=""
+  if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+    sudo_cmd="sudo"
+  fi
+
+  if command -v apt-get >/dev/null 2>&1; then
+    $sudo_cmd apt-get update -y
+    $sudo_cmd apt-get install -y build-essential curl pkg-config ca-certificates
+  elif command -v dnf >/dev/null 2>&1; then
+    $sudo_cmd dnf install -y gcc make curl pkgconf-pkg-config ca-certificates
+  elif command -v yum >/dev/null 2>&1; then
+    $sudo_cmd yum install -y gcc make curl pkgconfig ca-certificates
+  else
+    echo "ERROR: Please install curl and a C compiler (gcc/build-essential) and re-run." >&2
+    exit 1
+  fi
+}
+
+install_system_deps
+
+export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v cargo >/dev/null 2>&1; then
   echo "==> Rust toolchain not found; installing rustup (minimal profile)..."
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-  # shellcheck source=/dev/null
-  source "$HOME/.cargo/env"
+  export PATH="$HOME/.cargo/bin:$PATH"
+  if [ -f "$HOME/.cargo/env" ]; then
+    # shellcheck source=/dev/null
+    source "$HOME/.cargo/env"
+  fi
 fi
 
-echo "==> Fetching WJF-lite Rust + Vanilla JS/HTML/CSS sources..."
-curl -fsSL "$BUNDLE_URL?file=Cargo.toml" -o "$INSTALL_DIR/Cargo.toml"
-curl -fsSL "$BUNDLE_URL?file=src/main.rs" -o "$INSTALL_DIR/src/main.rs"
-curl -fsSL "$BUNDLE_URL?file=static/admin123.html" -o "$INSTALL_DIR/static/admin123.html"
-curl -fsSL "$BUNDLE_URL?file=static/admin123.css" -o "$INSTALL_DIR/static/admin123.css"
-curl -fsSL "$BUNDLE_URL?file=static/admin123.js" -o "$INSTALL_DIR/static/admin123.js"
+fetch_file() {
+  local rel_path="$1"
+  local dest="$2"
+  if [ -n "$BUNDLE_URL" ]; then
+    curl -fsSL "${BUNDLE_URL}?file=${rel_path}" -o "$dest"
+    return 0
+  fi
+  # Support both repo-root layout and wjf-lite/ subdirectory layout on GitHub
+  if curl -fsSL "${RAW_BASE}/${rel_path}" -o "$dest" 2>/dev/null; then
+    return 0
+  fi
+  if curl -fsSL "${RAW_BASE}/wjf-lite/${rel_path}" -o "$dest" 2>/dev/null; then
+    return 0
+  fi
+  echo "ERROR: Could not download ${rel_path} from ${RAW_BASE}." >&2
+  exit 1
+}
 
-echo "==> Compiling release binary (optimized for minimal RAM footprint)..."
+echo "==> Fetching WJF-lite Rust + Vanilla JS/HTML/CSS sources..."
+fetch_file "Cargo.toml" "$INSTALL_DIR/Cargo.toml"
+fetch_file "src/main.rs" "$INSTALL_DIR/src/main.rs"
+fetch_file "static/admin123.html" "$INSTALL_DIR/static/admin123.html"
+fetch_file "static/admin123.css" "$INSTALL_DIR/static/admin123.css"
+fetch_file "static/admin123.js" "$INSTALL_DIR/static/admin123.js"
+
+echo "==> Compiling release binary (this takes ~1-2 minutes on first run)..."
 (cd "$INSTALL_DIR" && cargo build --release)
 
 BIN_PATH="$INSTALL_DIR/target/release/wjf-lite"
 
-if [ -d "$HOME/public_html" ] && [ ! -f "$HOME/public_html/.htaccess" ]; then
+if [ -f "$INSTALL_DIR/wjf-lite.pid" ]; then
+  OLD_PID="$(cat "$INSTALL_DIR/wjf-lite.pid" 2>/dev/null || true)"
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+    kill "$OLD_PID" || true
+    sleep 1
+  fi
+fi
+
+if [ -d "$HOME/public_html" ] && [ ! -f "$HOME/public_html/.htaccess" ] && [ -w "$HOME/public_html" ]; then
   cat > "$HOME/public_html/.htaccess" <<EOF
 RewriteEngine On
 RewriteRule ^admin123(.*)$ http://127.0.0.1:${PORT}/admin123\$1 [P,L]
 RewriteRule ^api/(.*)$ http://127.0.0.1:${PORT}/api/\$1 [P,L]
 EOF
-  echo "==> Configured cPanel public_html/.htaccess reverse proxy for /admin123 and /api/*"
+  echo "==> Configured public_html/.htaccess reverse proxy for /admin123 and /api/*"
 fi
 
 cat > "$INSTALL_DIR/start-wjf-lite.sh" <<EOF
@@ -51,10 +113,26 @@ EOF
 chmod +x "$INSTALL_DIR/start-wjf-lite.sh"
 "$INSTALL_DIR/start-wjf-lite.sh"
 
-DOMAIN="${HOSTNAME:-localhost}"
+for _ in 1 2 3 4 5; do
+  if curl -sf "http://127.0.0.1:${PORT}/api/admin/status" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+if ! curl -sf "http://127.0.0.1:${PORT}/api/admin/status" >/dev/null 2>&1; then
+  echo "ERROR: WJF-lite failed to start. Last log lines:" >&2
+  tail -n 30 "$INSTALL_DIR/wjf-lite.log" >&2 || true
+  exit 1
+fi
+
+PUBLIC_IP="$(curl -fsS --max-time 3 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "127.0.0.1")"
+
 echo ""
 echo "============================================================"
 echo "  WJF-lite is installed and running!"
-echo "  Admin Dashboard: https://${DOMAIN}/admin123"
+echo "  Admin Dashboard: http://${PUBLIC_IP}:${PORT}/admin123"
 echo "  Local Endpoint:  http://127.0.0.1:${PORT}/admin123"
+echo "  Log file:        ${INSTALL_DIR}/wjf-lite.log"
+echo "  Note: If using UFW/cloud firewall, allow TCP port ${PORT}."
 echo "============================================================"

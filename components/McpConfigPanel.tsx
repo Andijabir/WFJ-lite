@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Check, Copy, Play, Trash2 } from 'lucide-react';
 import type { McpExtensionRecord, PublicHtmlFileRecord } from '@/lib/db';
+import { copyTextToClipboard } from '@/lib/clipboard';
 
 interface McpConfigPanelProps {
   sessionToken: string;
@@ -111,12 +112,10 @@ export default function McpConfigPanel({
   const configText = JSON.stringify(configObject, null, 2);
 
   const handleCopyConfig = async () => {
-    try {
-      await navigator.clipboard.writeText(configText);
+    const ok = await copyTextToClipboard(configText);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard fallback ignored
     }
   };
 
