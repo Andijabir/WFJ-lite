@@ -54,59 +54,46 @@ install_system_deps() {
   fi
 }
 
+has_working_cargo() {
+  command -v cargo >/dev/null 2>&1 && cargo --version >/dev/null 2>&1 && rustc --version >/dev/null 2>&1
+}
+
 install_rust_toolchain() {
   export PATH="$HOME/.cargo/bin:$PATH"
-  if command -v cargo >/dev/null 2>&1; then
+  if has_working_cargo; then
     return 0
   fi
 
-  echo "==> Installing Rust toolchain (trying IPv4 rustup, direct binary, then OS packages)..."
+  echo "==> Installing Rust toolchain..."
 
-  # 1. Try sh.rustup.rs over IPv4 with fast timeout
-  if curl -4 --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 90 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal; then
+  # 1. Try official rustup over IPv4 with fast timeout
+  if curl -4 --proto '=https' --tlsv1.2 --connect-timeout 12 --max-time 90 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal >/dev/null 2>&1; then
     export PATH="$HOME/.cargo/bin:$PATH"
     [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
-    if command -v cargo >/dev/null 2>&1; then
+    if has_working_cargo; then
       return 0
     fi
   fi
 
-  # 2. Fallback: download rustup-init directly from static.rust-lang.org
-  local arch rust_target rustup_tmp
-  arch="$(uname -m)"
-  case "$arch" in
-    x86_64|amd64) rust_target="x86_64-unknown-linux-gnu" ;;
-    aarch64|arm64) rust_target="aarch64-unknown-linux-gnu" ;;
-    *) rust_target="" ;;
-  esac
-
-  if [ -n "$rust_target" ]; then
-    rustup_tmp="$(mktemp)"
-    if curl -4 --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 -sSf \
-        "https://static.rust-lang.org/rustup/dist/${rust_target}/rustup-init" -o "$rustup_tmp"; then
-      chmod +x "$rustup_tmp"
-      if "$rustup_tmp" -y --profile minimal; then
-        rm -f "$rustup_tmp"
-        export PATH="$HOME/.cargo/bin:$PATH"
-        [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
-        if command -v cargo >/dev/null 2>&1; then
-          return 0
-        fi
-      fi
+  # 2. Try rustup via rsproxy mirror if official rust-lang CDN is unreachable
+  if RUSTUP_DIST_SERVER="https://rsproxy.cn" RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup" \
+      curl -4 --proto '=https' --tlsv1.2 --connect-timeout 12 --max-time 120 -sSf https://rsproxy.cn/rustup-init.sh \
+      | RUSTUP_DIST_SERVER="https://rsproxy.cn" RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup" sh -s -- -y --profile minimal; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+    [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
+    if has_working_cargo; then
+      return 0
     fi
-    rm -f "$rustup_tmp"
   fi
 
-  # 3. Fallback: OS package manager (Ubuntu/Debian rustup or cargo+rustc)
+  # 3. Direct OS package fallback (no static.rust-lang.org required)
   if command -v apt-get >/dev/null 2>&1; then
-    echo "==> Falling back to Ubuntu APT Rust packages..."
+    echo "==> Installing Rust directly from Ubuntu APT repositories (cargo + rustc)..."
+    # Remove APT rustup shim if present since it conflicts with cargo/rustc and hits static.rust-lang.org
+    $SUDO_CMD apt-get purge -y rustup >/dev/null 2>&1 || true
     $SUDO_CMD apt-get update -y
-    if $SUDO_CMD apt-get install -y rustup 2>/dev/null; then
-      rustup default stable
-    else
-      $SUDO_CMD apt-get install -y cargo rustc
-    fi
+    $SUDO_CMD apt-get install -y cargo rustc
   elif command -v dnf >/dev/null 2>&1; then
     $SUDO_CMD dnf install -y rust cargo
   elif command -v yum >/dev/null 2>&1; then
@@ -114,14 +101,32 @@ install_rust_toolchain() {
   fi
 
   export PATH="$HOME/.cargo/bin:$PATH"
-  if ! command -v cargo >/dev/null 2>&1; then
-    echo "ERROR: Could not install Rust/Cargo automatically. Please install rustc & cargo and re-run." >&2
+  if ! has_working_cargo; then
+    echo "ERROR: Could not install a working Rust compiler (cargo + rustc)." >&2
     exit 1
+  fi
+}
+
+configure_cargo_network() {
+  mkdir -p "$HOME/.cargo"
+  if ! curl -4 -fsS --connect-timeout 10 --max-time 15 "https://index.crates.io/config.json" >/dev/null 2>&1; then
+    echo "==> Official crates.io unreachable; configuring rsproxy sparse mirror for Cargo..."
+    cat > "$HOME/.cargo/config.toml" <<'EOF'
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[net]
+retry = 3
+EOF
   fi
 }
 
 install_system_deps
 install_rust_toolchain
+configure_cargo_network
 
 fetch_file() {
   local rel_path="$1"
