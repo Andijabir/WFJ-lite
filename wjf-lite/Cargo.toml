@@ -1,0 +1,26 @@
+[package]
+name = "wjf-lite"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight Rust + Vanilla JS/HTML/CSS backend and MCP control plane for shared & cPanel hosting"
+
+[dependencies]
+tiny_http = "0.12"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+hmac = "0.12"
+sha1 = "0.10"
+scrypt = "0.11"
+rand = "0.8"
+subtle = "2.6"
+hex = "0.4"
+base64 = "0.22"
+data-encoding = "2.6"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

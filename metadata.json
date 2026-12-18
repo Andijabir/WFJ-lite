@@ -1,0 +1,6 @@
+{
+  "name": "WJF-lite",
+  "description": "Lightweight Rust and Vanilla JS/HTML/CSS backend control plane with one-line cPanel installer, ownership claim, API key authorization, TOTP 2FA, and MCP server.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
