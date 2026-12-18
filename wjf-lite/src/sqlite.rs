@@ -53,6 +53,7 @@ extern "C" {
     fn sqlite3_finalize(stmt: *mut Sqlite3Stmt) -> c_int;
 }
 
+#[allow(dead_code)]
 pub enum Param<'a> {
     Text(&'a str),
     Int(i64),

@@ -344,6 +344,22 @@ fn handle_connection(mut stream: TcpStream, state: &AppState) {
     write_http_response(&mut stream, resp);
 }
 
+fn mime_for_path(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
 fn dispatch(req: &HttpRequest, state: &AppState) -> HttpResponse {
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/") => {
@@ -376,6 +392,21 @@ fn dispatch(req: &HttpRequest, state: &AppState) -> HttpResponse {
         ("DELETE", "/api/admin/totp") => handle_totp_disable(req, state),
         ("GET", "/api/admin/extensions") => handle_list_extensions(req, state),
         ("POST", "/api/mcp") => handle_mcp(req, state),
+        ("GET", p) if !p.starts_with("/api/") && !p.starts_with("/admin123") => {
+            let rel = p.trim_start_matches('/');
+            if let Ok(target) = confine_path(&state.public_html_dir, rel) {
+                if let Ok(bytes) = fs::read(&target) {
+                    return HttpResponse {
+                        status: 200,
+                        reason: "OK",
+                        content_type: mime_for_path(&target),
+                        body: bytes,
+                        no_store: false,
+                    };
+                }
+            }
+            json_resp(404, obj(vec![("error", Json::Str("Not found".into()))]))
+        }
         _ => json_resp(404, obj(vec![("error", Json::Str("Not found".into()))])),
     }
 }
